@@ -1,0 +1,92 @@
+
+import os
+import time
+import json
+import urllib.parse
+import urllib.request
+
+BASE_URL = "https://demo-fapi.binance.com"
+SYMBOL = "XAUUSDT"
+INTERVAL = "1m"
+FAST_EMA = 5
+SLOW_EMA = 50
+POLL_SECONDS = 10
+
+def get_klines():
+    params = urllib.parse.urlencode({
+        "symbol": SYMBOL,
+        "interval": INTERVAL,
+        "limit": 100
+    })
+    url = f"{BASE_URL}/fapi/v1/klines?{params}"
+
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "Demo-EMA-Bot"}
+    )
+
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return json.loads(response.read())
+
+def calculate_ema(values, period):
+    multiplier = 2 / (period + 1)
+    result = values[0]
+
+    for price in values[1:]:
+        result = (
+            price * multiplier
+            + result * (1 - multiplier)
+        )
+
+    return result
+
+def get_signal(closes):
+    fast_now = calculate_ema(closes[-60:], FAST_EMA)
+    slow_now = calculate_ema(closes[-60:], SLOW_EMA)
+
+    fast_previous = calculate_ema(
+        closes[-61:-1], FAST_EMA
+    )
+    slow_previous = calculate_ema(
+        closes[-61:-1], SLOW_EMA
+    )
+
+    if fast_previous <= slow_previous and fast_now > slow_now:
+        return "BUY", fast_now, slow_now
+
+    if fast_previous >= slow_previous and fast_now < slow_now:
+        return "SELL", fast_now, slow_now
+
+    return "WAIT", fast_now, slow_now
+
+def main():
+    print("Starting Binance Futures Demo EMA Bot")
+    print("Symbol:", SYMBOL)
+    print("Timeframe:", INTERVAL)
+    print("Strategy: EMA 5 / EMA 50")
+    print("Mode: SIGNAL ONLY - NO ORDERS")
+
+    while True:
+        try:
+            candles = get_klines()
+
+            # Exclude the currently forming candle
+            closed_candles = candles[:-1]
+            closes = [float(candle[4]) for candle in closed_candles]
+
+            signal, fast, slow = get_signal(closes)
+
+            print(
+                time.strftime("%H:%M:%S"),
+                "Signal:", signal,
+                "EMA5:", round(fast, 4),
+                "EMA50:", round(slow, 4)
+            )
+
+        except Exception as error:
+            print("Connection/error:", error)
+
+        time.sleep(POLL_SECONDS)
+
+if __name__ == "__main__":
+    main()
